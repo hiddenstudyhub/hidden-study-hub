@@ -1206,7 +1206,7 @@ function HomePage({ recentItems, onNavigate, onPreviewItem }) {
               <Clock className="w-6 h-6 mx-auto mb-2" style={{ color: 'var(--text-secondary)' }} />
               <div className="card-title">No recently accessed files yet</div>
               <p className="meta-text mt-1 mb-4">
-                Open a section folder to upload or preview your PDFs and source code.
+                Open a section folder to preview or download your PDFs and source code.
               </p>
               <button
                 onClick={() => onNavigate('programming')}
@@ -1295,6 +1295,7 @@ function DocumentLibrary({
   onPreviewItem,
   onDownloadItem,
   isDriveConnected,
+  isAdmin,
 }) {
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [folderSearch, setFolderSearch] = useState('');
@@ -1353,6 +1354,7 @@ function DocumentLibrary({
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
+    if (!isAdmin) return;
     const files = Array.from(e.dataTransfer.files || []);
     if (files.length > 0) onUploadFiles(folderId, currentFolderId, files);
   };
@@ -1377,13 +1379,19 @@ function DocumentLibrary({
     <div
       className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5"
       onDragOver={(e) => {
+        if (!isAdmin) return;
         e.preventDefault();
         setIsDragging(true);
       }}
-      onDragLeave={() => setIsDragging(false)}
-      onDrop={handleDrop}
+      onDragLeave={() => {
+        if (!isAdmin) return;
+        setIsDragging(false);
+      }}
+      onDrop={isAdmin ? handleDrop : undefined}
     >
-      <input ref={fileInputRef} type="file" multiple onChange={handleFilePick} className="hidden" />
+      {isAdmin && (
+        <input ref={fileInputRef} type="file" multiple onChange={handleFilePick} className="hidden" />
+      )}
 
       <nav className="flex items-center flex-wrap gap-1.5 text-sm">
         <button
@@ -1424,22 +1432,24 @@ function DocumentLibrary({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => onCreateFolder(folderId, currentFolderId)}
-            className="m-btn-secondary inline-flex items-center gap-2 px-3.5 py-2"
-          >
-            <FolderPlus className="w-4 h-4" />
-            <span>New Folder</span>
-          </button>
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="m-btn-primary inline-flex items-center gap-2 px-4 py-2"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Upload Files</span>
-          </button>
-        </div>
+        {isAdmin && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => onCreateFolder(folderId, currentFolderId)}
+              className="m-btn-secondary inline-flex items-center gap-2 px-3.5 py-2"
+            >
+              <FolderPlus className="w-4 h-4" />
+              <span>New Folder</span>
+            </button>
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="m-btn-primary inline-flex items-center gap-2 px-4 py-2"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Upload Files</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1514,7 +1524,7 @@ function DocumentLibrary({
         </div>
       </div>
 
-      {isDragging && (
+      {isAdmin && isDragging && (
         <div
           className="rounded-lg p-8 text-center"
           style={{
@@ -1540,24 +1550,28 @@ function DocumentLibrary({
           <p className="meta-text mb-5">
             {folderSearch || categoryFilter !== 'all'
               ? 'Try clearing your filter or search query.'
-              : 'Upload PDFs, source code, or create subfolders to organize your study materials.'}
+              : isAdmin
+              ? 'Upload PDFs, source code, or create subfolders to organize your study materials.'
+              : 'No study materials have been added to this folder yet.'}
           </p>
-          <div className="flex items-center justify-center gap-2 flex-wrap">
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="m-btn-primary inline-flex items-center gap-2 px-4 py-2"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Upload Files</span>
-            </button>
-            <button
-              onClick={() => onCreateFolder(folderId, currentFolderId)}
-              className="m-btn-secondary inline-flex items-center gap-2 px-4 py-2"
-            >
-              <FolderPlus className="w-4 h-4" />
-              <span>New Folder</span>
-            </button>
-          </div>
+          {isAdmin && (
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="m-btn-primary inline-flex items-center gap-2 px-4 py-2"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Upload Files</span>
+              </button>
+              <button
+                onClick={() => onCreateFolder(folderId, currentFolderId)}
+                className="m-btn-secondary inline-flex items-center gap-2 px-4 py-2"
+              >
+                <FolderPlus className="w-4 h-4" />
+                <span>New Folder</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : viewMode === 'list' ? (
         <div className="m-card overflow-x-auto">
@@ -1621,21 +1635,25 @@ function DocumentLibrary({
                             </button>
                           </>
                         )}
-                        <button
-                          onClick={() => onRenameItem(item)}
-                          className="m-icon-btn p-1.5"
-                          title="Rename"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => onDeleteItem(item)}
-                          className="m-icon-btn p-1.5"
-                          style={{ color: 'var(--danger)' }}
-                          title="Delete"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isAdmin && (
+                          <>
+                            <button
+                              onClick={() => onRenameItem(item)}
+                              className="m-icon-btn p-1.5"
+                              title="Rename"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => onDeleteItem(item)}
+                              className="m-icon-btn p-1.5"
+                              style={{ color: 'var(--danger)' }}
+                              title="Delete"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1686,21 +1704,25 @@ function DocumentLibrary({
                       </button>
                     </>
                   )}
-                  <button
-                    onClick={() => onRenameItem(item)}
-                    className="m-icon-btn p-1.5"
-                    title="Rename"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => onDeleteItem(item)}
-                    className="m-icon-btn p-1.5"
-                    style={{ color: 'var(--danger)' }}
-                    title="Delete"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {isAdmin && (
+                    <>
+                      <button
+                        onClick={() => onRenameItem(item)}
+                        className="m-icon-btn p-1.5"
+                        title="Rename"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => onDeleteItem(item)}
+                        className="m-icon-btn p-1.5"
+                        style={{ color: 'var(--danger)' }}
+                        title="Delete"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -1750,6 +1772,7 @@ export default function App() {
   const [recentIds, setRecentIds] = useState([]);
 
   const [isDriveConnected, setIsDriveConnected] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [driveRootId, setDriveRootId] = useState(null);
   const [driveError, setDriveError] = useState('');
 
@@ -1839,6 +1862,7 @@ export default function App() {
     try {
       setDriveError('');
       await signInWithGoogle();
+      setIsAdmin(true);
       const rootFolder = await findRootFolder();
       if (!rootFolder) {
         setDriveError('Could not find the "VISION ACADEMY" folder in your Google Drive.');
@@ -1857,6 +1881,7 @@ export default function App() {
   };
 
   const handleDisconnectDrive = () => {
+    setIsAdmin(false);
     signOutGoogle();
     setIsDriveConnected(false);
     setDriveRootId(null);
@@ -2087,6 +2112,7 @@ export default function App() {
               onPreviewItem={handlePreviewItem}
               onDownloadItem={handleDownloadItem}
               isDriveConnected={isDriveConnected}
+              isAdmin={isAdmin}
             />
           ) : activeSectionFolder ? (
             <DocumentLibrary
@@ -2102,6 +2128,7 @@ export default function App() {
               onPreviewItem={handlePreviewItem}
               onDownloadItem={handleDownloadItem}
               isDriveConnected={isDriveConnected}
+              isAdmin={isAdmin}
             />
           ) : (
             <HomePage
