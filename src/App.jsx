@@ -446,6 +446,8 @@ const googleDriveService = {
   getConfigTemplate() {
     return `# .env (Frontend - Public variables only, NEVER put Client Secret here!)
 VITE_GOOGLE_CLIENT_ID="YOUR_OAUTH_2_CLIENT_ID.apps.googleusercontent.com"
+VITE_GOOGLE_API_KEY="YOUR_GOOGLE_DRIVE_API_KEY"
+VITE_DRIVE_ROOT_FOLDER_ID="YOUR_VISION_ACADEMY_FOLDER_ID"
 VITE_DRIVE_ROOT_FOLDER_NAME="VISION ACADEMY"`;
   },
 };
@@ -533,7 +535,6 @@ function Sidebar({
 
   const renderContent = () => (
     <div className="flex flex-col h-full">
-      {/* Brand */}
       <div
         className="h-16 px-4 flex items-center justify-between shrink-0"
         style={{ borderBottom: '1px solid var(--border)' }}
@@ -584,7 +585,6 @@ function Sidebar({
         </button>
       </div>
 
-      {/* Navigation */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -607,7 +607,6 @@ function Sidebar({
         })}
       </nav>
 
-      {/* Drive Status Footer */}
       <div className="p-3 shrink-0" style={{ borderTop: '1px solid var(--border)' }}>
         <button
           onClick={() => {
@@ -688,7 +687,6 @@ function Navbar({
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Search Input */}
         <div className="relative flex-1 max-w-lg">
           <Search
             className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -800,7 +798,7 @@ function PdfViewer({ item, onClose, onDownload }) {
   const category = item ? classifyFileCategory(item) : null;
 
   useEffect(() => {
-    if (!item || category !== 'code' || !item.url) {
+    if (!item || category !== 'code' || !item.url || item.fromDrive) {
       setTextContent('');
       return;
     }
@@ -826,6 +824,10 @@ function PdfViewer({ item, onClose, onDownload }) {
   }, [item, category]);
 
   if (!item) return null;
+
+  const previewUrl = item.fromDrive
+    ? `https://drive.google.com/file/d/${item.id}/preview`
+    : item.url;
 
   return (
     <div
@@ -866,8 +868,13 @@ function PdfViewer({ item, onClose, onDownload }) {
         </div>
 
         <div className="flex-1 overflow-auto" style={{ backgroundColor: 'var(--background)' }}>
-          {category === 'pdf' ? (
-            <iframe src={item.url} title={item.name} className="w-full h-full border-0 bg-white" />
+          {item.fromDrive || category === 'pdf' ? (
+            <iframe
+              src={previewUrl}
+              title={item.name}
+              className="w-full h-full border-0 bg-white"
+              allow="autoplay"
+            />
           ) : category === 'code' ? (
             loadingText ? (
               <div className="h-full flex items-center justify-center meta-text">
@@ -1006,8 +1013,7 @@ function DriveConnectModal({
           <div className="meta-text flex items-start gap-2">
             <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--primary)' }} />
             <span>
-              Until Google Drive OAuth is connected, all uploads, folders, previews, and downloads operate
-              in browser Local Mode.
+              Public study materials load automatically using your restricted Google Drive API key. Sign in only for admin Drive actions.
             </span>
           </div>
         </div>
@@ -1752,6 +1758,83 @@ export default function App() {
     setTimeout(() => setToast(null), 2400);
   }, []);
 
+  // Recursively load folders and files from Google Drive (works with API key OR OAuth)
+  const loadDriveMaterials = useCallback(async (rootFolderId) => {
+    const loadedItems = [];
+
+    const fetchChildrenRecursively = async (driveFolderId, subjectId, parentId) => {
+      const children = await listFolderContents(driveFolderId);
+      for (const child of children) {
+        const isFolder = child.mimeType === 'application/vnd.google-apps.folder';
+        loadedItems.push({
+          id: child.id,
+          subjectId,
+          parentId,
+          kind: isFolder ? 'folder' : 'file',
+          name: child.name,
+          size: Number(child.size || 0),
+          mimeType: child.mimeType,
+          url: child.webViewLink || null,
+          downloadUrl: child.webContentLink || `https://drive.google.com/uc?export=download&id=${child.id}`,
+          createdAt: child.modifiedTime || child.createdTime || new Date().toISOString(),
+          fromDrive: true,
+        });
+
+        if (isFolder) {
+          await fetchChildrenRecursively(child.id, subjectId, child.id);
+        }
+      }
+    };
+
+    const topLevelFolders = await listFolderContents(rootFolderId);
+
+    for (const folder of topLevelFolders) {
+      const matchedSubject = PROGRAMMING_SUBJECTS.find(
+        (s) => s.driveFolderName.toLowerCase() === folder.name.toLowerCase()
+      );
+      const matchedSection = Object.values(SECTION_FOLDERS).find(
+        (s) => s.driveFolderName.toLowerCase() === folder.name.toLowerCase()
+      );
+      const subjectId = matchedSubject?.id || matchedSection?.id;
+      if (!subjectId) continue;
+
+      await fetchChildrenRecursively(folder.id, subjectId, null);
+    }
+
+    setItems(loadedItems);
+    return loadedItems;
+  }, []);
+
+  // Auto-load public study materials on page load using VITE_GOOGLE_API_KEY
+  useEffect(() => {
+    const rootFolderId = import.meta.env.VITE_DRIVE_ROOT_FOLDER_ID;
+    const apiKey = import.meta.env.VITE_GOOGLE_API_KEY;
+
+    if (!rootFolderId || !apiKey) return;
+
+    let cancelled = false;
+    loadDriveMaterials(rootFolderId)
+      .then((loaded) => {
+        if (!cancelled) {
+          setDriveRootId(rootFolderId);
+          setIsDriveConnected(true);
+          if (loaded.length > 0) {
+            showToast(`Loaded ${loaded.length} items from Google Drive`);
+          }
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.error('Failed to auto-load Drive materials:', err);
+          setDriveError(err.message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadDriveMaterials, showToast]);
+
   const handleConnectDrive = async () => {
     try {
       setDriveError('');
@@ -1765,45 +1848,14 @@ export default function App() {
       setIsDriveConnected(true);
       showToast('Connected to Google Drive');
 
-      const driveFolders = await listFolderContents(rootFolder.id);
-      const loadedItems = [];
-
-      for (const folder of driveFolders) {
-        // Match Drive folder name to PROGRAMMING_SUBJECTS or SECTION_FOLDERS
-        const matchedSubject = PROGRAMMING_SUBJECTS.find(
-          (s) => s.driveFolderName.toLowerCase() === folder.name.toLowerCase()
-        );
-        const matchedSection = Object.values(SECTION_FOLDERS).find(
-          (s) => s.driveFolderName.toLowerCase() === folder.name.toLowerCase()
-        );
-        const subjectId = matchedSubject?.id || matchedSection?.id;
-        if (!subjectId) continue;
-
-        const children = await listFolderContents(folder.id);
-        for (const child of children) {
-          const isFolder = child.mimeType === 'application/vnd.google-apps.folder';
-          loadedItems.push({
-            id: child.id,
-            subjectId,
-            parentId: null,
-            kind: isFolder ? 'folder' : 'file',
-            name: child.name,
-            size: Number(child.size || 0),
-            mimeType: child.mimeType,
-            url: child.webViewLink || null,
-            createdAt: child.modifiedTime || child.createdTime || new Date().toISOString(),
-            fromDrive: true,
-          });
-        }
-      }
-
-      setItems(loadedItems);
+      const loadedItems = await loadDriveMaterials(rootFolder.id);
       showToast(`Loaded ${loadedItems.length} items from Google Drive`);
     } catch (err) {
       console.error(err);
       setDriveError(err.message);
     }
   };
+
   const handleDisconnectDrive = () => {
     signOutGoogle();
     setIsDriveConnected(false);
@@ -1922,7 +1974,7 @@ export default function App() {
         }
       }
       items.forEach((it) => {
-        if (toDelete.has(it.id) && it.url) URL.revokeObjectURL(it.url);
+        if (toDelete.has(it.id) && it.url && !it.fromDrive) URL.revokeObjectURL(it.url);
       });
       setItems((prev) => prev.filter((it) => !toDelete.has(it.id)));
       setRecentIds((prev) => prev.filter((id) => !toDelete.has(id)));
@@ -1933,11 +1985,16 @@ export default function App() {
   };
 
   const handleDownloadItem = (item) => {
-    if (!item.url) return;
+    const targetUrl = item.fromDrive
+      ? item.downloadUrl || `https://drive.google.com/uc?export=download&id=${item.id}`
+      : item.url;
+    if (!targetUrl) return;
     recordRecent(item);
     const a = document.createElement('a');
-    a.href = item.url;
+    a.href = targetUrl;
     a.download = item.name;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

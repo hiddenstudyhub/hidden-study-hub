@@ -1,9 +1,9 @@
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+const API_KEY = import.meta.env.VITE_GOOGLE_API_KEY;
 const ROOT_FOLDER_NAME =
   import.meta.env.VITE_DRIVE_ROOT_FOLDER_NAME || 'VISION ACADEMY';
 
-
-// Using the full drive scope so you can read pre-existing folders
+// Using the full drive scope so you can read/manage pre-existing folders
 // (C PROGRAMMING, C++, JAVA, PYTHON) created directly in Google Drive.
 const SCOPES = 'https://www.googleapis.com/auth/drive';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -21,7 +21,9 @@ function initTokenClient(onSuccess, onError) {
   }
   if (!CLIENT_ID || CLIENT_ID === 'your-client-id-will-go-here') {
     onError?.(
-      new Error('VITE_GOOGLE_CLIENT_ID is missing. Check your .env file and restart npm run dev.')
+      new Error(
+        'VITE_GOOGLE_CLIENT_ID is missing. Check your .env file and restart npm run dev.'
+      )
     );
     return null;
   }
@@ -90,15 +92,36 @@ export async function findRootFolder(name = ROOT_FOLDER_NAME) {
   return data.files?.[0] || null;
 }
 
-export async function listFolderContents(folderId) {
-  const q = `'${folderId}' in parents and trashed = false`;
-  const params = new URLSearchParams({
-    q,
-    fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink, webContentLink)',
-    orderBy: 'folder,name',
-    pageSize: '100',
-  });
-  const res = await driveFetch(`${DRIVE_API}/files?${params}`);
+export async function listFolderContents(folderId, tokenOverride = null) {
+  const token = tokenOverride || accessToken;
+  const query = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
+  const fields = encodeURIComponent(
+    'files(id, name, mimeType, size, modifiedTime, webViewLink, webContentLink)'
+  );
+
+  // Use OAuth token if signed in as admin; otherwise use the public API Key
+  let authQuery = '';
+  const headers = {};
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  } else if (API_KEY) {
+    authQuery = `&key=${API_KEY}`;
+  } else {
+    throw new Error(
+      'Neither an OAuth access token nor VITE_GOOGLE_API_KEY is available.'
+    );
+  }
+
+  const res = await fetch(
+    `${DRIVE_API}/files?q=${query}&fields=${fields}&orderBy=folder,name&pageSize=100${authQuery}`,
+    { headers }
+  );
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Google Drive API error (${res.status}): ${text}`);
+  }
+
   const data = await res.json();
   return data.files || [];
 }
