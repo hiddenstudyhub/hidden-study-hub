@@ -1,0 +1,157 @@
+const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+const ROOT_FOLDER_NAME =
+  import.meta.env.VITE_DRIVE_ROOT_FOLDER_NAME || 'VISION ACADEMY';
+
+
+// Using the full drive scope so you can read pre-existing folders
+// (C PROGRAMMING, C++, JAVA, PYTHON) created directly in Google Drive.
+const SCOPES = 'https://www.googleapis.com/auth/drive';
+const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+
+let accessToken = null;
+let tokenClient = null;
+
+function initTokenClient(onSuccess, onError) {
+  if (!window.google?.accounts?.oauth2) {
+    onError?.(
+      new Error('Google Identity Services script failed to load. Check index.html.')
+    );
+    return null;
+  }
+  if (!CLIENT_ID || CLIENT_ID === 'your-client-id-will-go-here') {
+    onError?.(
+      new Error('VITE_GOOGLE_CLIENT_ID is missing. Check your .env file and restart npm run dev.')
+    );
+    return null;
+  }
+  tokenClient = window.google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: SCOPES,
+    callback: (response) => {
+      if (response.error) {
+        onError?.(new Error(response.error_description || response.error));
+        return;
+      }
+      accessToken = response.access_token;
+      onSuccess?.(accessToken);
+    },
+  });
+  return tokenClient;
+}
+
+export function signInWithGoogle() {
+  return new Promise((resolve, reject) => {
+    const client = initTokenClient(resolve, reject);
+    if (client) {
+      client.requestAccessToken({ prompt: 'consent' });
+    }
+  });
+}
+
+export function signOutGoogle() {
+  if (accessToken && window.google?.accounts?.oauth2) {
+    window.google.accounts.oauth2.revoke(accessToken);
+  }
+  accessToken = null;
+}
+
+export function isSignedIn() {
+  return Boolean(accessToken);
+}
+
+async function driveFetch(url, options = {}) {
+  if (!accessToken) {
+    throw new Error('Not signed in to Google Drive.');
+  }
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Drive API error (${res.status}): ${text}`);
+  }
+  return res;
+}
+
+export async function findRootFolder(name = ROOT_FOLDER_NAME) {
+  const q = `name = '${name.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const params = new URLSearchParams({
+    q,
+    fields: 'files(id, name, mimeType)',
+    pageSize: '10',
+  });
+  const res = await driveFetch(`${DRIVE_API}/files?${params}`);
+  const data = await res.json();
+  return data.files?.[0] || null;
+}
+
+export async function listFolderContents(folderId) {
+  const q = `'${folderId}' in parents and trashed = false`;
+  const params = new URLSearchParams({
+    q,
+    fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink, webContentLink)',
+    orderBy: 'folder,name',
+    pageSize: '100',
+  });
+  const res = await driveFetch(`${DRIVE_API}/files?${params}`);
+  const data = await res.json();
+  return data.files || [];
+}
+
+export async function createSubfolder(name, parentId) {
+  const res = await driveFetch(`${DRIVE_API}/files`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name,
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: [parentId],
+    }),
+  });
+  return res.json();
+}
+
+export async function uploadFile(file, parentId) {
+  const metadata = {
+    name: file.name,
+    parents: [parentId],
+  };
+  const form = new FormData();
+  form.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], { type: 'application/json' })
+  );
+  form.append('file', file);
+
+  const res = await driveFetch(`${UPLOAD_API}/files?uploadType=multipart`, {
+    method: 'POST',
+    body: form,
+  });
+  return res.json();
+}
+
+export async function renameDriveItem(fileId, newName) {
+  const res = await driveFetch(`${DRIVE_API}/files/${fileId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: newName }),
+  });
+  return res.json();
+}
+
+export async function deleteDriveItem(fileId) {
+  await driveFetch(`${DRIVE_API}/files/${fileId}`, {
+    method: 'DELETE',
+  });
+  return true;
+}
+
+export async function downloadFileBlob(fileId) {
+  const res = await driveFetch(`${DRIVE_API}/files/${fileId}?alt=media`);
+  return res.blob();
+}
