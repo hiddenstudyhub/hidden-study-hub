@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   signInWithGoogle,
+  signInStudent,
   signOutGoogle,
   findRootFolder,
   listFolderContents,
@@ -437,6 +438,8 @@ const SECTION_FOLDERS = {
     description: 'Cheat sheets, e-books, and curated study guides.',
   },
 };
+
+const ADMIN_EMAIL = 'punammaske045@gmail.com';
 
 /* ============================================================================
  * 2. GOOGLE DRIVE SERVICE MODULE (OAuth 2.0 + Drive API v3 Ready)
@@ -1773,6 +1776,14 @@ export default function App() {
 
   const [isDriveConnected, setIsDriveConnected] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [studentUser, setStudentUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem('hidden-study-hub-student');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [driveRootId, setDriveRootId] = useState(null);
   const [driveError, setDriveError] = useState('');
 
@@ -1780,6 +1791,29 @@ export default function App() {
     setToast(message);
     setTimeout(() => setToast(null), 2400);
   }, []);
+
+  const handleStudentSignIn = async () => {
+    try {
+      const profile = await signInStudent();
+      setStudentUser(profile);
+      localStorage.setItem('hidden-study-hub-student', JSON.stringify(profile));
+      // Only grant admin controls if the signed-in email matches yours
+      if (profile.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+        setIsAdmin(true);
+      }
+      showToast(`Signed in as ${profile.name}`);
+    } catch (err) {
+      console.error(err);
+      showToast('Sign-in cancelled or failed');
+    }
+  };
+
+  const handleStudentSignOut = () => {
+    setStudentUser(null);
+    setIsAdmin(false);
+    localStorage.removeItem('hidden-study-hub-student');
+    showToast('Signed out');
+  };
 
   // Recursively load folders and files from Google Drive (works with API key OR OAuth)
   const loadDriveMaterials = useCallback(async (rootFolderId) => {
@@ -1862,15 +1896,15 @@ export default function App() {
     try {
       setDriveError('');
       await signInWithGoogle();
-      setIsAdmin(true);
       const rootFolder = await findRootFolder();
       if (!rootFolder) {
         setDriveError('Could not find the "VISION ACADEMY" folder in your Google Drive.');
         return;
       }
+      setIsAdmin(true);
       setDriveRootId(rootFolder.id);
       setIsDriveConnected(true);
-      showToast('Connected to Google Drive');
+      showToast('Connected to Google Drive (Admin)');
 
       const loadedItems = await loadDriveMaterials(rootFolder.id);
       showToast(`Loaded ${loadedItems.length} items from Google Drive`);

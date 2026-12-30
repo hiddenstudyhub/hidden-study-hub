@@ -6,6 +6,7 @@ const ROOT_FOLDER_NAME =
 // Using the full drive scope so you can read/manage pre-existing folders
 // (C PROGRAMMING, C++, JAVA, PYTHON) created directly in Google Drive.
 const SCOPES = 'https://www.googleapis.com/auth/drive';
+const STUDENT_SCOPES = 'openid email profile';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 
@@ -56,6 +57,41 @@ export function signOutGoogle() {
     window.google.accounts.oauth2.revoke(accessToken);
   }
   accessToken = null;
+}
+
+export function signInStudent() {
+  return new Promise((resolve, reject) => {
+    if (!window.google?.accounts?.oauth2) {
+      reject(new Error('Google Identity Services script failed to load. Check index.html.'));
+      return;
+    }
+    if (!CLIENT_ID) {
+      reject(new Error('VITE_GOOGLE_CLIENT_ID is missing. Check your .env file.'));
+      return;
+    }
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: STUDENT_SCOPES,
+      callback: async (response) => {
+        if (response.error) {
+          reject(new Error(response.error_description || response.error));
+          return;
+        }
+        try {
+          const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: `Bearer ${response.access_token}` },
+          });
+          if (!res.ok) throw new Error('Failed to fetch user profile.');
+          const profile = await res.json();
+          // Returns { name, email, picture, sub }
+          resolve(profile);
+        } catch (err) {
+          reject(err);
+        }
+      },
+    });
+    client.requestAccessToken({ prompt: 'select_account' });
+  });
 }
 
 export function isSignedIn() {
