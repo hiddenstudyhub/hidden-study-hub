@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { db } from './services/firebase';
 import {
   signInWithGoogle,
   signInStudent,
@@ -46,6 +48,7 @@ import {
   Clock,
   LayoutGrid,
   List,
+  MessageSquare,
 } from 'lucide-react';
 
 /* ============================================================================
@@ -677,6 +680,7 @@ function Navbar({
   onToggleTheme,
   onOpenMobileMenu,
   onOpenDriveModal,
+  onOpenFeedback,
   isDriveConnected,
 }) {
   return (
@@ -716,6 +720,14 @@ function Navbar({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
+        <button
+          onClick={onOpenFeedback}
+          className="m-btn-secondary inline-flex items-center gap-2 px-3 py-1.5 text-sm"
+        >
+          <MessageSquare className="w-4 h-4" />
+          <span className="hidden sm:inline">Feedback</span>
+        </button>
+
         <button
           onClick={onToggleTheme}
           className="p-2 m-icon-btn"
@@ -1117,6 +1129,102 @@ function ActionModal({ modal, onClose, onConfirm }) {
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 9b. COMPONENT: FeedbackModal (Student Feedback & Requests -> Firestore)
+ * ============================================================================ */
+
+function FeedbackModal({ open, onClose, studentUser, onSignIn, onSubmit }) {
+  const [topic, setTopic] = useState('');
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!open) return null;
+
+  const handleFormSubmit = async (e) => {
+    e.preventDefault();
+    if (!comment.trim()) return;
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        topic: topic.trim() || 'General',
+        comment: comment.trim(),
+      });
+      setTopic('');
+      setComment('');
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'var(--overlay)' }}
+    >
+      <div className="m-modal w-full max-w-md overflow-hidden">
+        <div
+          className="px-5 py-4 flex items-center justify-between"
+          style={{ borderBottom: '1px solid var(--border)' }}
+        >
+          <h3 className="card-title font-semibold">Student Feedback</h3>
+          <button type="button" onClick={onClose} className="m-icon-btn p-1" aria-label="Close">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {!studentUser ? (
+            <div className="text-center space-y-3 py-2">
+              <p className="text-sm m-0" style={{ color: 'var(--text-secondary)' }}>
+                Sign in with your Google account to request materials or report an issue with a file.
+              </p>
+              <button onClick={onSignIn} className="m-btn-primary px-4 py-2">
+                Sign in with Google
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleFormSubmit} className="space-y-3">
+              <div className="meta-text">
+                Signed in as <strong>{studentUser.name}</strong> ({studentUser.email})
+              </div>
+              <div className="space-y-1">
+                <label className="meta-text font-medium block">File or Topic Name (optional)</label>
+                <input
+                  type="text"
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  placeholder="e.g., C Programming - Loops Notes"
+                  className="m-input-bordered w-full px-3 py-2"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="meta-text font-medium block">Feedback / Request</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                  placeholder="What content do you need, or what needs fixing?"
+                  className="m-input-bordered w-full px-3 py-2"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={onClose} className="m-btn-secondary px-4 py-1.5">
+                  Cancel
+                </button>
+                <button type="submit" disabled={submitting} className="m-btn-primary px-4 py-1.5">
+                  {submitting ? 'Sending...' : 'Submit Feedback'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -1767,6 +1875,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [previewItem, setPreviewItem] = useState(null);
   const [actionModal, setActionModal] = useState(null);
   const [toast, setToast] = useState(null);
@@ -1791,6 +1900,18 @@ export default function App() {
     setToast(message);
     setTimeout(() => setToast(null), 2400);
   }, []);
+
+  const handleSubmitFeedback = async ({ topic, comment }) => {
+    if (!studentUser) return;
+    await addDoc(collection(db, 'feedback'), {
+      userEmail: studentUser.email,
+      userName: studentUser.name,
+      fileName: topic,
+      comment,
+      createdAt: serverTimestamp(),
+    });
+    showToast('Feedback submitted! Thank you.');
+  };
 
   const handleStudentSignIn = async () => {
     try {
@@ -2088,6 +2209,7 @@ export default function App() {
           onToggleTheme={() => setIsDark((d) => !d)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenDriveModal={() => setDriveModalOpen(true)}
+          onOpenFeedback={() => setFeedbackModalOpen(true)}
           isDriveConnected={isDriveConnected}
         />
 
@@ -2184,6 +2306,13 @@ export default function App() {
         onDisconnectDrive={handleDisconnectDrive}
       />
       <ActionModal modal={actionModal} onClose={() => setActionModal(null)} onConfirm={handleModalConfirm} />
+      <FeedbackModal
+        open={feedbackModalOpen}
+        onClose={() => setFeedbackModalOpen(false)}
+        studentUser={studentUser}
+        onSignIn={handleStudentSignIn}
+        onSubmit={handleSubmitFeedback}
+      />
 
       {toast && (
         <div
